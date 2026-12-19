@@ -19,7 +19,10 @@ export const webauthnOK = () => typeof window.PublicKeyCredential !== 'undefined
 
 // The paired mobile app (lib/remote.js) is the only caller of these — everywhere else stays on
 // same-origin cookies, so remoteBase/remoteToken stay empty and api() behaves exactly as before.
-let remoteBase = ''
+// White-label (Meu Personal): the native app always talks to this server. Change to the
+// production HTTPS URL before shipping. The web app stays same-origin (remoteBase '').
+const DEFAULT_SERVER = 'http://192.168.68.75:8081'
+let remoteBase = MOBILE ? DEFAULT_SERVER : ''
 let remoteToken = null
 export function setRemoteAuth(base, token) { remoteBase = base || ''; remoteToken = token || null }
 // A Cloudflare Access service token (lib/cf-access.js): sent only to the origin it was entered
@@ -511,17 +514,25 @@ export async function createPasskey(options) {
 // Name-and-password sign-in, on an instance that offers it (config.password_login). Each of
 // these answers with the same session cookie a passkey sign-in sets, so callers treat the user
 // they return exactly alike.
-const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body) })
+const post = (path, body, headers) => api(path, { method: 'POST', body: JSON.stringify(body), ...(headers ? { headers } : {}) })
+// The white-label native app has no cookie jar, so it marks its password calls and the server
+// answers with a bearer token, stored here as the session (remoteAuth). The web app never sends
+// the marker and keeps using the session cookie.
+const appAuth = () => (MOBILE ? { 'X-OpenGym-App': '1' } : null)
 // `name` is whatever was typed in "Name or e-mail": it goes in the original `name` field, which
 // the server matches against the profile's sign-in e-mail when it holds an "@" and against the
 // name otherwise — so the app and a server a version apart still understand each other.
 export async function passwordLogin(name, password) {
-  return (await post('/api/login/password', { name, password })).user
+  const res = await post('/api/login/password', { name, password }, appAuth())
+  if (res.token) setRemoteAuth(remoteBase, res.token)
+  return res.user
 }
 // `email` is optional, and sent only when there is one: a server from before the field would
 // otherwise ignore it without a word, which is the same thing.
 export async function passwordRegister(name, password, code, email) {
-  return (await post('/api/register/password', { name, password, code: code || '', ...(email ? { email } : {}) })).user
+  const res = await post('/api/register/password', { name, password, code: code || '', ...(email ? { email } : {}) }, appAuth())
+  if (res.token) setRemoteAuth(remoteBase, res.token)
+  return res.user
 }
 export async function passwordResetRedeem(name, code, next) {
   return (await post('/api/login/password-reset', { name, code, next })).user

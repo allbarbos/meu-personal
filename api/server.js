@@ -896,6 +896,10 @@ function bearerAuthenticates(req) {
 function csrfOk(req, key) {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
   if (CSRF_EXEMPT.has(key)) return true;
+  // White-label (Meu Personal): the native app signs in with a name and password and gets a
+  // bearer token back in the body (no cookie), so there is no ambient authority to borrow —
+  // the same shape as pair/redeem. The marker is set only by the app's own WebView.
+  if (SIGN_IN_ROUTES.has(key) && req.headers['x-opengym-app'] === '1') return true;
   // The paired mobile app authenticates with a Bearer token. A browser never attaches one on its
   // own, so there is no ambient authority for a hostile page to borrow and no origin to check.
   // That holds only when the Bearer is the credential that acts, so it has to authenticate by
@@ -1684,6 +1688,7 @@ const passwordRoutes = {
       if (!still()) return json(res, 401, WRONG);
     }
     audit(req, 'auth.password.ok', { user });
+    if (req.headers['x-opengym-app'] === '1') return json(res, 200, { token: makeSession(user, 'b'), user: publicUser(user) });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
@@ -1747,6 +1752,7 @@ const passwordRoutes = {
     db.users.push(user);
     saveDb();
     audit(req, 'auth.register.ok', { user, msg: inv ? inv.code + ' · password' : 'password' });
+    if (req.headers['x-opengym-app'] === '1') return json(res, 200, { token: makeSession(user, 'b'), user: publicUser(user) });
     json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
@@ -3746,7 +3752,7 @@ const server = http.createServer(async (req, res) => {
       // X-OpenGym-Account: the account a media upload is meant for (GHSA-699c-6p5r-q574).
       // PATCH and If-Match: a new version of a shared item (library/routes.js).
       // Content-Encoding: a paired phone's gzipped sync push (readBody, #1489).
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, CF-Access-Client-Id, CF-Access-Client-Secret, X-OpenGym-Account, If-Match, Content-Encoding',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, CF-Access-Client-Id, CF-Access-Client-Secret, X-OpenGym-Account, X-OpenGym-App, If-Match, Content-Encoding',
       'Access-Control-Max-Age': '86400',
       ...(pna ? { 'Access-Control-Allow-Private-Network': 'true' } : {})
     });
